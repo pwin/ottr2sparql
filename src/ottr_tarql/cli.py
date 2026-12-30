@@ -3,16 +3,13 @@
 from __future__ import annotations
 
 import argparse
-import io
 import sys
 from pathlib import Path
-
-import rdflib
-from rdflib.plugins.serializers.turtle import OBJECT, TurtleSerializer
 
 from .compose import compose, roots_in
 from .decompose import decompose
 from .ottr import Library, parse_stottr, render_document
+from .rdf import Graph
 from .runner import expand, generate_instances, read_csv, run_query
 from .shapes import DEFAULT_SHAPES_NS, generate_shapes
 from .sparql import Unsupported, parse_query, serialize_query
@@ -40,24 +37,10 @@ def _out(text: str, path: str | None) -> None:
         sys.stdout.write(text)
 
 
-class _ExactTurtle(TurtleSerializer):
-    """rdflib's Turtle writer, except that a number or boolean is written in Turtle's
-    short form only if that reads back as the same term. rdflib would write
-    "8990"^^xsd:decimal as 8990.0, which is "8990.0"^^xsd:decimal."""
-
-    def label(self, node, position):
-        text = super().label(node, position)
-        if isinstance(node, rdflib.Literal) and node.datatype is not None and not text.startswith('"') and text != str(node):
-            return rdflib.Literal(str(node)).n3() + "^^" + self.label(node.datatype, OBJECT)
-        return text
-
-
-def _rdf_text(g: rdflib.Graph, ntriples: bool) -> str:
-    if ntriples:
-        return g.serialize(format="nt")
-    out = io.BytesIO()
-    _ExactTurtle(g).serialize(out, encoding="utf-8")
-    return out.getvalue().decode("utf-8")
+def _rdf_text(g: Graph, ntriples: bool) -> str:
+    """N-Triples, or Turtle laid out for reading. HOLOS writes every literal as it is, so a
+    number or a boolean is written short only where that reads back as the same term."""
+    return g.serialize("nt" if ntriples else "turtle")
 
 
 def _rows(args) -> list[dict]:
@@ -197,7 +180,7 @@ def main(argv: list[str] | None = None) -> int:
     _csv_opts(p)
     p.set_defaults(fn=cmd_instances)
 
-    p = sub.add_parser("run", help="run a TARQL query over a CSV with rdflib (oxi-gen semantics)")
+    p = sub.add_parser("run", help="run a TARQL query over a CSV with tarka (oxi-gen semantics)")
     p.add_argument("-q", "--query", required=True)
     p.add_argument("-o", "--output")
     p.add_argument("--ntriples", action="store_true")

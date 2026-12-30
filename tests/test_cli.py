@@ -4,12 +4,11 @@ import os
 import subprocess
 import sys
 
-import rdflib
-
-from conftest import FIX, ROOT, assert_same, literal_forms_kept
+from conftest import FIX, ROOT, assert_same
 from ottr_tarql import parse_query
 from ottr_tarql.cli import main
-from ottr_tarql.runner import normalize, read_csv, run_query
+from ottr_tarql.rdf import Graph
+from ottr_tarql.runner import read_csv, run_query
 
 RETAIL = FIX / "retail"
 
@@ -27,8 +26,7 @@ def test_stdout_is_utf8_without_crlf_whatever_the_console_encoding():
     """cp1252 has no "🚀", and "\\r\\n" in a Turtle long string would change its value."""
     query, csv = RETAIL / "tarql" / "customers.rq", RETAIL / "customers.csv"
     out = _cli(["run", "-q", str(query), "-i", str(csv)])
-    with literal_forms_kept():
-        written = normalize(rdflib.Graph().parse(data=out.decode("utf-8"), format="turtle"))
+    written = Graph().parse(data=out.decode("utf-8"), format="turtle")
     rows = read_csv(csv.read_text(encoding="utf8"))
     assert_same(run_query(parse_query(query.read_text(encoding="utf8")), rows), written)
 
@@ -43,14 +41,14 @@ def test_stdin_is_read_as_utf8_whatever_the_console_encoding(tmp_path):
 
 
 def test_turtle_output_keeps_lexical_forms(tmp_path):
-    """rdflib's own Turtle writer would turn "8990"^^xsd:decimal into 8990.0."""
+    """Every literal keeps its lexical form: "8990"^^xsd:decimal is not written 8990.0, as
+    rdflib's Turtle writer used to write it."""
     query = RETAIL / "tarql" / "products.rq"
     csv = RETAIL / "products.csv"
     out = tmp_path / "products.ttl"
     assert main(["run", "-q", str(query), "-i", str(csv), "-o", str(out)]) == 0
     text = out.read_text(encoding="utf8")
     assert '"8990"^^xsd:decimal' in text and "129.9 " in text
-    with literal_forms_kept():
-        written = normalize(rdflib.Graph().parse(out, format="turtle"))
+    written = Graph().parse(out, format="turtle")
     rows = read_csv(csv.read_text(encoding="utf8"))
     assert_same(run_query(parse_query(query.read_text(encoding="utf8")), rows), written)

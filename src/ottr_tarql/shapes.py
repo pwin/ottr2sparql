@@ -45,14 +45,19 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 
-import rdflib
-from rdflib.collection import Collection
+from semops_system import holos
+
+from .rdf import Graph, to_holos
 
 from .compose import Pattern, _Expander, roots_in
 from .ottr import IRI_TYPES, Library, ListType, LubType
 from .terms import IRI, OTTR, OTTR_IRI, RDF, RDF_TYPE, RDFS, TQ, XSD, BNode, Literal, Var, local_name, safe_name
 
-SH = rdflib.Namespace("http://www.w3.org/ns/shacl#")
+SH = "http://www.w3.org/ns/shacl#"
+
+
+def sh(local: str) -> holos.IRI:
+    return holos.IRI(SH + local)
 OWL = "http://www.w3.org/2002/07/owl#"
 DEFAULT_SHAPES_NS = "http://example.org/shapes/"
 
@@ -348,24 +353,24 @@ def _term_key(t) -> tuple:
 
 class _Writer:
     def __init__(self, shapes_ns: str, lib: Library):
-        self.g = rdflib.Graph()
+        self.g = Graph()
         self.ns = shapes_ns
         for p, ns in lib.prefixes.items():
             if ns not in (OTTR, TQ):
                 self.g.bind(p, ns, override=False)
-        for p, ns in (("sh", str(SH)), ("rdf", RDF), ("rdfs", RDFS), ("xsd", XSD), ("shape", shapes_ns)):
+        for p, ns in (("sh", SH), ("rdf", RDF), ("rdfs", RDFS), ("xsd", XSD), ("shape", shapes_ns)):
             self.g.bind(p, ns, override=False)
         self.names: set[str] = set()
-        self.nested_iris: dict[NodeSpec, rdflib.URIRef] = {}
+        self.nested_iris: dict[NodeSpec, holos.IRI] = {}
 
-    def name(self, base: str) -> rdflib.URIRef:
+    def name(self, base: str) -> holos.IRI:
         base = safe_name(base)
         n, i = base, 1
         while n in self.names:
             i += 1
             n = f"{base}{i}"
         self.names.add(n)
-        return rdflib.URIRef(self.ns + n)
+        return holos.IRI(self.ns + n)
 
     def target_shape(self, targets: list[tuple[str, str]], props: tuple, templates: list[str]) -> None:
         """One shape for every target whose constraints are identical (same meaning, fewer duplicate reports)."""
@@ -383,32 +388,32 @@ class _Writer:
         kind, iri = targets[0]
         base = local_name(iri)
         shape = self.name(base[:1].upper() + base[1:] + ("Shape" if kind == "class" else "SubjectShape"))
-        g.add((shape, rdflib.RDF.type, SH.NodeShape))
+        g.add((shape, holos.IRI(RDF_TYPE), sh("NodeShape")))
         what = []
         for kind, iri in targets:
             if kind == "class":
-                g.add((shape, SH.targetClass, rdflib.URIRef(iri)))
+                g.add((shape, sh("targetClass"), holos.IRI(iri)))
                 what.append(f"nodes of class <{iri}>")
             else:
-                g.add((shape, SH.targetSubjectsOf, rdflib.URIRef(iri)))
+                g.add((shape, sh("targetSubjectsOf"), holos.IRI(iri)))
                 what.append(f"subjects of <{iri}>")
         srcs = ", ".join(f"<{t}>" for t in templates)
         comment = "; ".join(what)
-        g.add((shape, rdflib.RDFS.comment, rdflib.Literal(f"{comment[:1].upper()}{comment[1:]}, as produced by {srcs}.")))
+        g.add((shape, holos.IRI(RDFS + "comment"), holos.Literal(f"{comment[:1].upper()}{comment[1:]}, as produced by {srcs}.")))
         self.write_props(shape, props)
 
     def write_props(self, shape, props: tuple) -> None:
         g = self.g
         for ps in props:
-            node = rdflib.BNode()
-            g.add((shape, SH.property, node))
-            g.add((node, SH.path, rdflib.URIRef(ps.path)))
+            node = self.g.bnode()
+            g.add((shape, sh("property"), node))
+            g.add((node, sh("path"), holos.IRI(ps.path)))
             if ps.required:
-                g.add((node, SH.minCount, rdflib.Literal(1)))
+                g.add((node, sh("minCount"), holos.Literal(1)))
             if ps.max_count is not None:
-                g.add((node, SH.maxCount, rdflib.Literal(ps.max_count)))
+                g.add((node, sh("maxCount"), holos.Literal(ps.max_count)))
             for v in ps.has_values:
-                g.add((node, SH.hasValue, _to_rdf(v)))
+                g.add((node, sh("hasValue"), _to_rdf(v)))
             self.write_alternatives(node, ps.alternatives)
 
     def write_alternatives(self, node, alternatives: tuple) -> None:
@@ -417,58 +422,52 @@ class _Writer:
         elif alternatives:
             items = []
             for d in alternatives:
-                item = rdflib.BNode()
+                item = self.g.bnode()
                 self.write_desc(item, d)
                 items.append(item)
-            self.list(node, SH["or"], items)
+            self.list(node, sh("or"), items)
 
     def write_desc(self, node, d: Desc) -> None:
         g = self.g
         if d.kind:
-            g.add((node, SH.nodeKind, SH[d.kind]))
+            g.add((node, sh("nodeKind"), sh(d.kind)))
         if len(d.datatypes) == 1:
-            g.add((node, SH.datatype, rdflib.URIRef(d.datatypes[0])))
+            g.add((node, sh("datatype"), holos.IRI(d.datatypes[0])))
         elif d.datatypes:
             items = []
             for dt in d.datatypes:
-                item = rdflib.BNode()
-                g.add((item, SH.datatype, rdflib.URIRef(dt)))
+                item = self.g.bnode()
+                g.add((item, sh("datatype"), holos.IRI(dt)))
                 items.append(item)
-            self.list(node, SH["or"], items)
+            self.list(node, sh("or"), items)
         for c in d.classes:
-            g.add((node, SH["class"], rdflib.URIRef(c)))
+            g.add((node, sh("class"), holos.IRI(c)))
         if d.values:
-            self.list(node, SH["in"], [_to_rdf(v) for v in d.values])
+            self.list(node, sh("in"), [_to_rdf(v) for v in d.values])
         if d.node is not None:
-            g.add((node, SH.node, self.nested(d.node)))
+            g.add((node, sh("node"), self.nested(d.node)))
         if d.members is not None and d.members != Desc():
-            inner, prop, step = rdflib.BNode(), rdflib.BNode(), rdflib.BNode()
-            g.add((node, SH.node, inner))
-            g.add((inner, SH.property, prop))
-            g.add((step, SH.zeroOrMorePath, rdflib.RDF.rest))
-            self.list(prop, SH.path, [step, rdflib.RDF.first])
+            inner, prop, step = self.g.bnode(), self.g.bnode(), self.g.bnode()
+            g.add((node, sh("node"), inner))
+            g.add((inner, sh("property"), prop))
+            g.add((step, sh("zeroOrMorePath"), holos.IRI(RDF + "rest")))
+            self.list(prop, sh("path"), [step, holos.IRI(RDF + "first")])
             self.write_desc(prop, d.members)
 
-    def nested(self, spec: NodeSpec) -> rdflib.URIRef:
+    def nested(self, spec: NodeSpec) -> holos.IRI:
         if spec not in self.nested_iris:
             shape = self.name(spec.hint[:1].upper() + spec.hint[1:] + "ValueShape")
             self.nested_iris[spec] = shape
-            self.g.add((shape, rdflib.RDF.type, SH.NodeShape))
+            self.g.add((shape, holos.IRI(RDF_TYPE), sh("NodeShape")))
             self.write_props(shape, spec.props)
         return self.nested_iris[spec]
 
     def list(self, node, pred, items: list) -> None:
-        head = rdflib.BNode()
-        Collection(self.g, head, items)
-        self.g.add((node, pred, head))
+        self.g.add((node, pred, self.g.list(items)))
 
 
 def _to_rdf(t):
-    if isinstance(t, IRI):
-        return rdflib.URIRef(t.value)
-    if t.lang:
-        return rdflib.Literal(t.lexical, lang=t.lang)
-    return rdflib.Literal(t.lexical, datatype=rdflib.URIRef(t.datatype) if t.datatype else None)
+    return to_holos(t)
 
 
 def generate_shapes(
@@ -477,7 +476,7 @@ def generate_shapes(
     shapes_ns: str = DEFAULT_SHAPES_NS,
     max_counts: bool = False,
     allow_subtypes: bool = False,
-) -> rdflib.Graph:
+) -> Graph:
     """SHACL shapes for the RDF that instances of ``templates`` can produce.
 
     ``templates`` defaults to the roots made by ``decompose`` if the library has

@@ -10,12 +10,12 @@ For hand-written OTTR templates:
 from pathlib import Path
 
 import pytest
-import rdflib
 
 from conftest import CASES, EXAMPLE, FIX, assert_same, lutra_expand, needs_lutra
 from ottr_tarql import Library, compose, decompose, parse_query, parse_stottr
 from ottr_tarql.cli import load_library
 from ottr_tarql.runner import expand, generate_instances, read_csv, run_query
+from rdfterms import RDF, RDFS, XSD, Namespace, lit
 
 QNS = "http://example.org/ottr/query/"
 
@@ -79,27 +79,26 @@ def products():
 
 def test_composed_query_semantics(products):
     _, _, _, g = products
-    E = rdflib.Namespace(EX)
-    RDFS = rdflib.RDFS
+    E = Namespace(EX)
     # row 1: everything present
-    assert (E.p1, RDFS.label, rdflib.Literal("Widget")) in g
-    assert (E.p1, rdflib.RDF.type, E.Tools) in g
-    assert (E.p1, E.price, rdflib.Literal("9.99", datatype=rdflib.XSD.decimal)) in g
+    assert (E.p1, RDFS.label, lit("Widget")) in g
+    assert (E.p1, RDF.type, E.Tools) in g
+    assert (E.p1, E.price, lit("9.99", datatype=XSD.decimal)) in g
     assert (E.p1, E.madeBy, E.acme) in g
     # row 2: defaults applied, mandatory ?maker missing -> whole t:Maker instance dropped
-    assert (E.p2, RDFS.label, rdflib.Literal("unnamed")) in g
-    assert (E.p2, rdflib.RDF.type, E.Misc) in g
+    assert (E.p2, RDFS.label, lit("unnamed")) in g
+    assert (E.p2, RDF.type, E.Misc) in g
     assert not list(g.triples((None, E.about, E.p2)))
     assert list(g.triples((None, E.itemOffered, E.p2)))  # t:Offer has optional ?price
     # row 3: mandatory ?product missing -> nothing at all from that row
-    assert not list(g.triples((None, RDFS.label, rdflib.Literal("Ghost"))))
+    assert not list(g.triples((None, RDFS.label, lit("Ghost"))))
     assert len(list(g.triples((None, E.note, None)))) == 2  # only p1 and p3 have makers
     # row 4: full IRIs are accepted as well as prefixed names
     assert (E.p3, E.madeBy, E.globex) in g
     # cross | over a constant list, and an RDF list object
-    assert (E.p1, rdflib.RDF.type, E.Shippable) in g
+    assert (E.p1, RDF.type, E.Shippable) in g
     lst = g.value(E.p1, E.tags)
-    assert [str(x) for x in rdflib.collection.Collection(g, lst)] == ["new", "featured"]
+    assert [x.value for x in g.store.items(lst)] == ["new", "featured"]
 
 
 def test_composed_matches_python_expander(products):

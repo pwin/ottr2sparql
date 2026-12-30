@@ -14,8 +14,9 @@ Each is converted into the other form:
 * ``converted/ottr-round-trip/``: decompose(compose(native OTTR)).
 
 Every route must produce the RDF in ``expected/*.nt``, which is oxi-gen's output for the
-native TARQL, term for term and lexical forms included. That holds for Lutra and the rdflib
-emulator too, because ``instances`` and ``run`` write typed values the way oxi-gen does
+native TARQL, term for term and lexical forms included. That holds for Lutra and for tarka,
+SemOps System's TARQL engine that ``run`` uses, because ``instances`` and ``run`` write typed
+values the way oxi-gen does
 ("129.90" as "129.9"^^xsd:decimal; see ``ottr_tarql.literals``).
 
 ``converted/METRICS.md`` compares the native and converted forms, and docs/COMPARISON.md
@@ -30,15 +31,13 @@ import tempfile
 from pathlib import Path
 
 import pytest
-import rdflib
-from rdflib.compare import to_canonical_graph
+import semops_system as so
 
 from conftest import (
     FIX,
     LUTRA,
     OXI_GEN,
     assert_same,
-    literal_forms_kept,
     lutra_available,
     lutra_expand,
     lutra_lint,
@@ -49,9 +48,11 @@ from conftest import (
 from ottr_tarql import compose, decompose, generate_shapes, parse_query, serialize_query
 from ottr_tarql.cli import load_library
 from ottr_tarql.ottr import IRI_TYPES, Library, render_document, render_type
-from ottr_tarql.runner import expand, generate_instances, normalize, read_csv, run_query
+from ottr_tarql.rdf import Graph
+from ottr_tarql.runner import expand, generate_instances, read_csv, run_query
 from ottr_tarql.sparql import Bind
 from ottr_tarql.terms import XSD, Var
+from rdfterms import RDF, RDFS, Namespace, lit
 
 RETAIL = FIX / "retail"
 CONVERTED = RETAIL / "converted"
@@ -60,12 +61,12 @@ TEMPLATE_NS = "http://example.com/retail/tpl/"
 QUERY_NS = "http://example.com/retail/q/"
 UPDATE = os.environ.get("UPDATE_RETAIL") == "1"
 
-EX = rdflib.Namespace("http://example.com/ns#")
-SCHEMA = rdflib.Namespace("https://schema.org/")
-CUST = rdflib.Namespace("http://example.com/customer/")
-PROD = rdflib.Namespace("http://example.com/product/")
-ORD = rdflib.Namespace("http://example.com/order/")
-CUR = rdflib.Namespace("http://example.com/currency/")
+EX = Namespace("http://example.com/ns#")
+SCHEMA = Namespace("https://schema.org/")
+CUST = Namespace("http://example.com/customer/")
+PROD = Namespace("http://example.com/product/")
+ORD = Namespace("http://example.com/order/")
+CUR = Namespace("http://example.com/currency/")
 
 
 def csv_path(d: str) -> Path:
@@ -80,9 +81,8 @@ def native_text(d: str) -> str:
     return (RETAIL / "tarql" / f"{d}.rq").read_text(encoding="utf8")
 
 
-def expected(d: str) -> rdflib.Graph:
-    with literal_forms_kept():
-        return normalize(rdflib.Graph().parse(RETAIL / "expected" / f"{d}.nt", format="nt"))
+def expected(d: str) -> Graph:
+    return Graph().parse(RETAIL / "expected" / f"{d}.nt", format="ntriples")
 
 
 def snapshot(path: Path, text: str) -> None:
@@ -138,9 +138,9 @@ def test_native_tarql_on_oxigen(d, tmp_path):
     """oxi-gen runs the hand-written TARQL; its output is the reference for every other route."""
     out = oxigen(native_text(d), csv_path(d), True, tmp_path)
     if UPDATE:
-        # N-Triples keep oxi-gen's lexical forms (rdflib's Turtle writer turns "250000"^^xsd:decimal
-        # into 250000.0); canonical blank node labels and sorted lines keep the file stable
-        lines = to_canonical_graph(out).serialize(format="nt").splitlines()
+        # N-Triples keep oxi-gen's lexical forms; RDFC-1.0 blank node labels and sorted lines
+        # keep the file stable
+        lines = out.canonical().splitlines()
         snapshot(RETAIL / "expected" / f"{d}.nt", "\n".join(sorted(ln for ln in lines if ln)) + "\n")
     assert_same(expected(d), out)
 
@@ -148,43 +148,42 @@ def test_native_tarql_on_oxigen(d, tmp_path):
 def test_reference_output_has_the_tricky_cells_right():
     """What the CSVs exercise, checked on the reference output (and so on every route)."""
     c, p, o = expected("customers"), expected("products"), expected("orders")
-    lit = rdflib.Literal
 
     # quoting: embedded newlines and commas, "" and \" quotes, \& escapes, tabs, padding, Unicode
-    assert c.value(CUST.C001, rdflib.RDFS.comment) == lit('Key account.\nInvoices by e-mail; "net 30" terms.')
-    assert c.value(CUST.C003, rdflib.RDFS.comment) == lit('Works for "Globex Nordic" — Bergen office')
+    assert c.value(CUST.C001, RDFS.comment) == lit('Key account.\nInvoices by e-mail; "net 30" terms.')
+    assert c.value(CUST.C003, RDFS.comment) == lit('Works for "Globex Nordic" — Bergen office')
     assert c.value(CUST.C005, SCHEMA.legalName) == lit("Smith, Jones & Partners LLP")
-    assert c.value(CUST.C006, rdflib.RDFS.comment) == lit("Tab\tseparated; emoji 🚀")
+    assert c.value(CUST.C006, RDFS.comment) == lit("Tab\tseparated; emoji 🚀")
     assert c.value(CUST.C006, SCHEMA.name) == lit("  Initech  ")
     assert c.value(CUST.C003, SCHEMA.name) == lit("Åsa Ødegård")
     assert o.value(ORD["O-1001"], EX.giftMessage) == lit('Til mor: "Gratulerer!"\nKlem fra Åsa')
     # cells holding only spaces or a tab are empty: no comment, and no address without a locality
-    assert c.value(CUST.C004, rdflib.RDFS.comment) is None
-    assert c.value(CUST.C005, rdflib.RDFS.comment) is None
+    assert c.value(CUST.C004, RDFS.comment) is None
+    assert c.value(CUST.C005, RDFS.comment) is None
     assert c.value(CUST.C006, SCHEMA.address) is None
     # a column read as a plain string keeps its leading zero
     addr = c.value(CUST.C002, SCHEMA.address)
     assert c.value(addr, SCHEMA.postalCode) == lit("0155")
     # ids given as full IRIs or as prefixed names
-    assert (CUST.C005, rdflib.RDF.type, EX.Partnership) in c
-    assert (PROD["P-301"], rdflib.RDF.type, SCHEMA.Product) in p
+    assert (CUST.C005, RDF.type, EX.Partnership) in c
+    assert (PROD["P-301"], RDF.type, SCHEMA.Product) in p
     assert (ORD["O-1003"], SCHEMA.customer, CUST.C005) in o
     # optional nodes exist only with their defining value; the currency defaults to EUR
     assert p.value(PROD["P-300"], SCHEMA.priceSpecification) is None
     assert p.value(PROD["P-300"], SCHEMA.weight) is None
     assert p.value(p.value(PROD["P-101"], SCHEMA.priceSpecification), SCHEMA.priceCurrency) == CUR.EUR
     assert c.value(CUST.C004, SCHEMA.address) is None  # country but no locality
-    assert set(p.subjects(rdflib.RDF.type, EX.DiscontinuedProduct)) == {PROD["P-099"]}
+    assert set(p.subjects(RDF.type, EX.DiscontinuedProduct)) == {PROD["P-099"]}
     assert (PROD["P-099"], EX.replacedBy, PROD["P-101"]) in p
     assert (CUST.C001, SCHEMA.subOrganization, CUST.C002) in c
     # one line node per row with a line number; shipments and unit prices hang off lines
-    items = {order: len(set(o.objects(order, SCHEMA.orderedItem))) for order in o.subjects(rdflib.RDF.type, SCHEMA.Order)}
+    items = {order: len(set(o.objects(order, SCHEMA.orderedItem))) for order in o.subjects(RDF.type, SCHEMA.Order)}
     assert items == {ORD["O-1001"]: 2, ORD["O-1002"]: 3, ORD["O-1003"]: 0, ORD["O-1004"]: 2}
-    assert len(set(o.subjects(rdflib.RDF.type, EX.Shipment))) == 4
-    assert len(set(o.subjects(rdflib.RDF.type, SCHEMA.PriceSpecification))) == 6
-    assert sorted(int(r) for r in o.objects(None, EX.sourceRow)) == [0, 1, 2, 3, 4, 6, 7]
+    assert len(set(o.subjects(RDF.type, EX.Shipment))) == 4
+    assert len(set(o.subjects(RDF.type, SCHEMA.PriceSpecification))) == 6
+    assert sorted(int(r.value) for r in o.objects(None, EX.sourceRow)) == [0, 1, 2, 3, 4, 6, 7]
     # language-tagged constants
-    assert lit("kundekonto", lang="nb") in set(c.objects(None, rdflib.RDFS.label))
+    assert lit("kundekonto", lang="nb") in set(c.objects(None, RDFS.label))
 
 
 @pytest.mark.parametrize("d", DATASETS)
@@ -524,8 +523,10 @@ def dirty_csv(d: str, tmp: Path) -> Path:
     return out
 
 
-def ill_typed(g: rdflib.Graph) -> set[str]:
-    return {str(o) for o in g.objects() if isinstance(o, rdflib.Literal) and o.ill_typed}
+def ill_typed(g: Graph) -> set[str]:
+    """The lexical forms SemOps System's DAT-001 finds not valid for their datatypes."""
+    run = so.check_text(g.serialize("nt"), "nt")
+    return {f["value"] for f in run["findings"] if f["check_id"] == "DAT-001"}
 
 
 def lutra_errors(library_dir: Path, prefixes, instances) -> str:
@@ -544,11 +545,11 @@ def lutra_errors(library_dir: Path, prefixes, instances) -> str:
 def test_bad_cells(d, native_ottr, composed, tmp_path):
     """Casts drop a bad cell silently and STRDT keeps it as an ill-typed literal. The
     strongly typed templates refuse it in Lutra, and their SHACL shapes flag it."""
-    shacl = pytest.importorskip("shacl")
+    shacl = so.shacl
     csv = dirty_csv(d, tmp_path)
     dirty_rows = read_csv(csv.read_text(encoding="utf8"))
 
-    def run(text: str) -> rdflib.Graph:
+    def run(text: str) -> Graph:
         return oxigen(text, csv, True, tmp_path) if OXI_GEN else run_query(parse_query(text), dirty_rows)
 
     native, from_ottr = run(native_text(d)), run(composed[d])
@@ -558,9 +559,9 @@ def test_bad_cells(d, native_ottr, composed, tmp_path):
         assert native.value(PROD["P-100"], SCHEMA.priceSpecification) is None
         assert from_ottr.value(PROD["P-100"], SCHEMA.priceSpecification) is not None
 
-    shapes = shacl.Shapes.from_turtle(generate_shapes(native_ottr, list(DATASETS.values())).serialize(format="turtle"))
+    shapes = shacl.Shapes.from_turtle(generate_shapes(native_ottr, list(DATASETS.values())).serialize("turtle"))
     for g, flagged in ((native, {f for f in FLAGGED[d] if "birthDate" in f[0]}), (from_ottr, FLAGGED[d])):
-        report = shapes.validate_turtle(g.serialize(format="turtle"))
+        report = shapes.validate_turtle(g.serialize("turtle"))
         assert {(r.path, r.component) for r in report.results} == flagged
 
     if lutra_available():
@@ -570,8 +571,8 @@ def test_bad_cells(d, native_ottr, composed, tmp_path):
 
 @pytest.mark.parametrize("d", DATASETS)
 def test_shapes_from_both_libraries_accept_the_reference_output(d, native_ottr, decomposed):
-    shacl = pytest.importorskip("shacl")
-    data = expected(d).serialize(format="turtle")
+    shacl = so.shacl
+    data = expected(d).serialize("turtle")
     for shapes in (generate_shapes(native_ottr, list(DATASETS.values())), generate_shapes(decomposed[1])):
-        report = shacl.Shapes.from_turtle(shapes.serialize(format="turtle")).validate_turtle(data)
+        report = shacl.Shapes.from_turtle(shapes.serialize("turtle")).validate_turtle(data)
         assert report.conforms, [(r.focus_node, r.path, r.value, r.component) for r in report.results]

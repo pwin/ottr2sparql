@@ -2,15 +2,12 @@ import os
 import shutil
 import subprocess
 import tempfile
-from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
-import rdflib
-from rdflib.compare import graph_diff, isomorphic, to_isomorphic
 
 from ottr_tarql.ottr import render_document
-from ottr_tarql.runner import normalize
+from ottr_tarql.rdf import Graph
 
 ROOT = Path(__file__).resolve().parent.parent
 FIX = Path(__file__).resolve().parent / "fixtures"
@@ -37,7 +34,7 @@ def lutra_available() -> bool:
     return LUTRA.exists() and shutil.which("java") is not None
 
 
-def lutra_expand(library_dir: Path, prefixes, instances) -> rdflib.Graph:
+def lutra_expand(library_dir: Path, prefixes, instances) -> Graph:
     """Expand instances with the reference implementation."""
     with tempfile.TemporaryDirectory() as tmp:
         inst = Path(tmp) / "instances.stottr"
@@ -49,8 +46,7 @@ def lutra_expand(library_dir: Path, prefixes, instances) -> rdflib.Graph:
             capture_output=True, text=True, timeout=300,
         )
         assert r.returncode == 0 and out.exists(), r.stdout + r.stderr
-        with literal_forms_kept():
-            return normalize(rdflib.Graph().parse(out, format="turtle"))
+        return Graph().parse(out, format="turtle")
 
 
 def lutra_lint(library_dir: Path) -> str:
@@ -63,20 +59,7 @@ def lutra_lint(library_dir: Path) -> str:
     return r.stdout + r.stderr
 
 
-@contextmanager
-def literal_forms_kept():
-    """Build literals with their lexical form as written. By default rdflib rewrites
-    date-times ("...Z" to "...+00:00"), booleans ("1" to "true") and integers ("007" to
-    "7") into its own canonical forms, although it leaves decimals alone."""
-    saved = rdflib.NORMALIZE_LITERALS
-    rdflib.NORMALIZE_LITERALS = False
-    try:
-        yield
-    finally:
-        rdflib.NORMALIZE_LITERALS = saved
-
-
-def oxigen(query_text: str, csv: Path, header: bool, tmp: Path) -> rdflib.Graph:
+def oxigen(query_text: str, csv: Path, header: bool, tmp: Path) -> Graph:
     """Run a query over a CSV file with the real oxi-gen binary; literals keep oxi-gen's forms."""
     q, out = tmp / "q.rq", tmp / "out.nt"
     q.write_text(query_text, encoding="utf8")
@@ -85,20 +68,48 @@ def oxigen(query_text: str, csv: Path, header: bool, tmp: Path) -> rdflib.Graph:
         args.append("-H")
     r = subprocess.run(args, capture_output=True, text=True, timeout=120)
     assert r.returncode == 0, r.stdout + r.stderr
-    with literal_forms_kept():
-        return normalize(rdflib.Graph().parse(out, format="nt"))
+    return Graph().parse(out, format="ntriples")
 
 
-def assert_same(expected: rdflib.Graph, actual: rdflib.Graph):
-    """Graph isomorphism: the same terms, lexical forms included, up to blank node names."""
-    if not isomorphic(expected, actual):
-        _, only_e, only_a = graph_diff(to_isomorphic(expected), to_isomorphic(actual))
-        pytest.fail(
-            "graphs differ\nonly expected:\n"
-            + only_e.serialize(format="nt")
-            + "\nonly actual:\n"
-            + only_a.serialize(format="nt")
-        )
+def assert_same(expected: Graph, actual: Graph):
+    """Graph isomorphism: the same terms, lexical forms included, up to blank node names.
+    Compared as RDFC-1.0 canonical N-Quads, which HOLOS writes."""
+    e, a = expected.canonical().splitlines(), actual.canonical().splitlines()
+    if e != a:
+        only_e, only_a = sorted(set(e) - set(a)), sorted(set(a) - set(e))
+        pytest.fail("graphs differ\nonly expected:\n" + "\n".join(only_e) + "\nonly actual:\n" + "\n".join(only_a))
+
+
+# Cells that are, or are almost, numbers, booleans and date-times. Left out: values that
+# crash oxi-gen (a year of 19 or more digits in an xsd:dateTime) and STRDT to derived
+# integer types or xsd:dateTimeStamp, which oxi-gen retypes as xsd:integer / xsd:dateTime.
+LITERAL_CELLS = [
+    "007", "+7", "-0", "7.0", " 7 ", "5000.00", "0.50", "+1.50", "-0.0", ".5", "5.", "1e3", "1.5E3", "1.0e0",
+    "-1.25E-2", "INF", "-INF", "NaN", "1", "0", "true", "false", "TRUE", "yes", "2019-03-01T09:30:00Z",
+    "2019-03-01T09:30:00+00:00", "2019-03-01T09:30:00-00:00", "2019-03-01T09:30:00.250Z", "2019-03-01T09:30:00.0Z",
+    "2019-03-01T09:30:00", "2019-03-01T24:00:00", "2019-03-01T09:30:00+01:00", "2019-02-30T00:00:00", "2019-03-01",
+    "2019-03-01+00:00", "09:30:00.500Z", "0998", "-0044", "P1Y2M", "PT1.50S", "abc",
+]
+STRDT_TYPES = ["integer", "decimal", "double", "float", "boolean", "dateTime", "date", "time", "gYear", "duration", "string"]
+CAST_TYPES = ["integer", "decimal", "double", "float", "boolean", "dateTime", "string"]
+
+
+def literal_cells_csv(tmp: Path) -> Path:
+    """LITERAL_CELLS as a CSV file, one numbered row each."""
+    csv = tmp / "cells.csv"
+    csv.write_text("n,v\n" + "".join(f'{i},"{v}"\n' for i, v in enumerate(LITERAL_CELLS)), encoding="utf8")
+    return csv
+
+
+def literal_query(strdt: list[str], casts: list[str]) -> str:
+    """A query typing each cell with STRDT to each of ``strdt`` and casting it to each of ``casts``."""
+    template = [f"?r ex:s_{t} ?s_{t} ." for t in strdt] + [f"?r ex:c_{t} ?c_{t} ." for t in casts]
+    binds = [f"BIND(STRDT(?v, xsd:{t}) AS ?s_{t})" for t in strdt] + [f"BIND(xsd:{t}(?v) AS ?c_{t})" for t in casts]
+    return (
+        "PREFIX ex: <http://example.com/ns#>\nPREFIX xsd: <http://www.w3.org/2001/XMLSchema#>\n"
+        "CONSTRUCT {\n" + "\n".join(template) + "\n}\nWHERE {\n  BIND(IRI(CONCAT(str(ex:), ?n)) AS ?r)\n  "
+        + "\n  ".join(binds) + "\n}\n"
+    )
 
 
 needs_lutra = pytest.mark.skipif(not lutra_available(), reason="java or tools/lutra.jar not available")

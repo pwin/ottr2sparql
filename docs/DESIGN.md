@@ -10,7 +10,7 @@ This tool converts in both directions between two ways of describing how tabular
   syntax, the [Lutra](https://gitlab.com/ottr/lutra/lutra) reference implementation). These are
   named, parameterised, nestable patterns that expand down to the base template `ottr:Triple`.
 
-**Scope: RDF 1.1 and SPARQL 1.1.** OTTR, Lutra and rdflib all work at that level. Input that uses
+**Scope: RDF 1.1 and SPARQL 1.1.** OTTR and Lutra work at that level. Input that uses
 RDF 1.2 syntax is rejected (see §6).
 
 ```
@@ -197,7 +197,7 @@ instances, which is an independent check that both forms produce the same RDF.
 
 `tests/test_roundtrip.py` checks these equivalences up to graph isomorphism, on every fixture and
 its CSV (the oxi-gen test fixtures, plus extra ones covering blank nodes, shared shapes, every
-literal form, predicate variables, FILTERs and oxi-gen's `BOUND` behaviour):
+literal form, predicate variables, FILTERs and `BOUND`):
 
 1. `run(q) ≅ run(compose(decompose(q)))`: the TARQL → OTTR → TARQL round trip.
 2. `run(q) ≅ Lutra(instances(decompose(q), csv))`: the decomposed templates mean what the query
@@ -207,39 +207,47 @@ literal form, predicate variables, FILTERs and oxi-gen's `BOUND` behaviour):
 4. Lutra `lint` reports no warnings or errors on the generated library.
 
 `tests/test_oxigen.py` runs the same queries through the real oxi-gen binary when `OXI_GEN` points
-to one. It checks that the emulation and every composed query agree with oxi-gen.
+to one. It checks that `run` and every composed query agree with oxi-gen, except where oxi-gen
+departs from the W3C recommendations (below), which it records as expected failures.
 `tests/test_retail.py` takes three complex CSV files with hand-written TARQL and hand-written
 OTTR for the same transformation. It checks every conversion and round trip against oxi-gen's
 output, and measures how the converted forms differ from the hand-written ones (see
 [COMPARISON.md](COMPARISON.md)).
 `tests/test_shapes.py` checks that the generated shapes (§5) accept the output for every fixture and
-reject deliberately broken data. It uses SHACL_Engine (`pip install shacl`).
+reject deliberately broken data. It uses SemOps System's SHACL engine (`semops_system.shacl`).
 
-`run` is an rdflib emulation of oxi-gen. It reproduces oxi-gen's behaviour in these respects:
+`run` runs the query on tarka, [SemOps System](https://github.com/pwin/SemopsSystem)'s TARQL
+engine. It reads CSV as oxi-gen does:
 
-* one solution per row (supplied through `VALUES`);
+* one solution per row;
 * blank or whitespace cells are unbound;
 * `\` escapes the next character inside quoted CSV fields;
 * `?ROWNUM` counts from 0;
 * `tarql:expandPrefix` and `tarql:expandPrefixedName` are available;
-* `BOUND(?column)` is always false, because oxi-gen substitutes CSV values into the query;
 * the casts `xsd:integer(…)`, `xsd:decimal(…)`, `xsd:double(…)`, `xsd:float(…)`, `xsd:boolean(…)`
   and `xsd:dateTime(…)` accept only the XSD lexical form of a string: no surrounding spaces, and no
   bare date for `xsd:dateTime`;
-* each typed value from the WHERE clause is written in oxi-gen's form (`"5000.00"` as
-  `"5000"^^xsd:decimal`, `"1"` as `true`, `"…+00:00"` as `"…Z"`; see `literals.py`). Constants
-  in the CONSTRUCT template are written as they are.
+* a cast's value is written in its canonical form (`xsd:decimal("5000.00")` as
+  `"5000"^^xsd:decimal`). Constants in the CONSTRUCT template are written as they are.
 
-`instances` evaluates the WHERE clause the same way, so Lutra's expansion of the instances
-gives the same terms as oxi-gen, lexical forms included. One oxi-gen behaviour is deliberately
-not copied: `STRDT` to a type derived from `xsd:integer` (`xsd:int`, …) or to `xsd:dateTimeStamp`
-gives `xsd:integer` or `xsd:dateTime` in oxi-gen, but keeps the requested datatype here.
+Where oxi-gen and the W3C recommendations differ, ottr-tarql follows the recommendations:
+
+* **`BOUND(?column)` is true for a cell with a value.** SPARQL binds the value to the variable
+  (SPARQL 1.1 §17.4.1.1). oxi-gen substitutes it into the query text, so there it is false.
+* **`STRDT` keeps the lexical form and the datatype it is given** (SPARQL 1.1 §17.4.3.10):
+  `STRDT("5000.00", xsd:decimal)` is `"5000.00"^^xsd:decimal`, and `STRDT("5", xsd:int)` is
+  `"5"^^xsd:int`. oxi-gen keeps the form for dates, times and durations only, and retypes the
+  derived types. tarka does not keep either yet (pwin/SemopsSystem#171), so
+  `tests/test_units.py` marks those two checks as expected failures until it does.
+
+`instances` takes the WHERE clause's solutions from tarka too, so Lutra's expansion of the
+instances gives the same terms as `run`, lexical forms included.
 
 ## 5. SHACL shapes from templates (`shapes`)
 
 `ottr-tarql shapes` turns templates into SHACL shapes describing the RDF the templates produce, so
-output from oxi-gen, Lutra or any other source can be checked. For example, use SHACL_Engine
-(`pip install shacl`) or `holos validate`. Each root template is expanded the same way `compose`
+output from oxi-gen, Lutra or any other source can be checked. For example, use `semops validate`,
+or `semops_system.shacl` in Python. Each root template is expanded the same way `compose`
 expands it. That gives every triple pattern, the variables each pattern needs, and the declared
 type of every variable.
 
@@ -274,7 +282,7 @@ Two rules keep the shapes from rejecting valid output:
 
 | Not supported | Why / possible extension |
 |---|---|
-| RDF 1.2 syntax: reifiers `~`, annotations `{| |}`, triple terms `<< >>` | Out of scope. The project works with RDF 1.1 and SPARQL 1.1, which OTTR, Lutra and rdflib all support. Queries using RDF 1.2 syntax are rejected with a message, even though oxi-gen can run them. |
+| RDF 1.2 syntax: reifiers `~`, annotations `{| |}`, triple terms `<< >>` | Out of scope. The project works with RDF 1.1 and SPARQL 1.1, which OTTR and Lutra support. Queries using RDF 1.2 syntax are rejected with a message, even though oxi-gen can run them. |
 | RDF collections `( … )` in a CONSTRUCT template | could map to OTTR list constants, since compose already emits lists as collections |
 | list-typed parameters fed from data | A TARQL row has one value per column. The natural mapping is oxi-gen's `--split COL ITEM DELIM`: `cross \| T(++?col)` ↔ `--split col col_item ";"` with `?col_item` in the template. That flag lives on the command line, not in the query, so it is left for a future version. |
 | `!` (non-blank) and type checks at run time | They become declarations only, and the SPARQL does not enforce them. Check the output with the shapes from §5 instead. |
