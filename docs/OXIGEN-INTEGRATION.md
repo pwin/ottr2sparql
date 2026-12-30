@@ -327,8 +327,8 @@ ottr-tarql shapes examples/oxigen/people.stottr -T ex:Employee -o shapes.ttl
 ```
 
 In a trial, a row with `price = "abc"` and `launched = "01/02/2024"` produced
-`"abc"^^xsd:decimal` and `"01/02/2024"^^xsd:date`. [SHACL_Engine](https://github.com/pwin/SHACL_Engine)
-(`pip install shacl`) reported both violations in about a millisecond. In a
+`"abc"^^xsd:decimal` and `"01/02/2024"^^xsd:date`. The SHACL engine, now part of
+[SemOps System](https://github.com/pwin/SemopsSystem), reported both violations in about a millisecond. In a
 [HOLOS](https://github.com/pwin/triplestore) deployment the same shapes can be the boundary of a
 holon: map into a staging graph, then tick the delta in, and the boundary admits or refuses it.
 

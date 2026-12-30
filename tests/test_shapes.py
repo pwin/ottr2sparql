@@ -1,29 +1,31 @@
 """SHACL shapes generated from templates: valid output conforms, bad output does not.
 
-Validation uses SHACL_Engine (``pip install shacl``); the tests skip without it.
+Validation uses SemOps System's SHACL engine (``semops_system.shacl``).
 """
 
 import subprocess
 from pathlib import Path
 
 import pytest
-import rdflib
+import semops_system as so
+from semops_system import holos
 
 from conftest import CASES, EXAMPLE, FIX, LUTRA, lutra_available
 from ottr_tarql import Library, compose, decompose, generate_shapes, parse_query, parse_stottr
 from ottr_tarql.cli import load_library, main
 from ottr_tarql.ottr import Instance
-from ottr_tarql.runner import expand, normalize, read_csv, run_query
+from ottr_tarql.rdf import Graph
+from ottr_tarql.runner import expand, read_csv, run_query
 from ottr_tarql.terms import IRI, NONE, XSD, ListTerm, Literal
+from rdfterms import RDF, SH, Namespace, lit
 
-shacl = pytest.importorskip("shacl")
+shacl = so.shacl
 
 EX = "http://example.com/ns#"
-SH = rdflib.Namespace("http://www.w3.org/ns/shacl#")
 
 
-def validate(shapes: rdflib.Graph, data: rdflib.Graph):
-    return shacl.Shapes.from_turtle(shapes.serialize(format="turtle")).validate_turtle(data.serialize(format="turtle"))
+def validate(shapes: Graph, data: Graph):
+    return shacl.Shapes.from_turtle(shapes.serialize("turtle")).validate_turtle(data.serialize("turtle"))
 
 
 def problems(report) -> set:
@@ -59,7 +61,7 @@ def decomposed(tmp_path_factory):
     decompose(queries).write(out)
     lib = load_library([str(out)])
     shapes = generate_shapes(lib)
-    assert len(set(shapes.subjects(rdflib.RDF.type, SH.NodeShape))) >= 10  # the checks below are not vacuous
+    assert len(set(shapes.subjects(RDF.type, SH.NodeShape))) >= 10  # the checks below are not vacuous
     return lib, shapes
 
 
@@ -85,7 +87,7 @@ def test_lutra_bottr_output_conforms(tmp_path):
         capture_output=True, text=True, timeout=300,
     )
     assert r.returncode == 0, r.stdout + r.stderr
-    assert_conforms(generate_shapes(people_lib(), ["ex:Employee"]), normalize(rdflib.Graph().parse(out)))
+    assert_conforms(generate_shapes(people_lib(), ["ex:Employee"]), Graph().parse(out))
 
 
 def test_shapes_for_all_templates_accept_any_mix_of_them():
@@ -126,13 +128,13 @@ def test_bad_values_from_a_csv_are_caught():
 def test_broken_example_data_is_caught(change, expected):
     lib = people_lib()
     g = expand(lib, employees())
-    E = rdflib.Namespace(EX)
+    E = Namespace(EX)
     if change == "remove name":
-        g.remove((E.alice, rdflib.URIRef("https://schema.org/name"), None))
+        g.remove((E.alice, holos.IRI("https://schema.org/name"), None))
     elif change == "literal manager":
-        g.add((E.alice, E.reportsTo, rdflib.Literal("carol")))
+        g.add((E.alice, E.reportsTo, lit("carol")))
     elif change == "number as skill":
-        g.add((E.bob, E.skill, rdflib.Literal(5)))
+        g.add((E.bob, E.skill, lit(5)))
     else:
         g.remove((g.value(E.alice, E.reporting), E.source, None))
     assert expected in problems(validate(generate_shapes(lib, ["ex:Employee"]), g))
@@ -141,17 +143,17 @@ def test_broken_example_data_is_caught(change, expected):
 # ---------------------------------------------------------------------------- what the shapes say
 
 
-def prop(shapes: rdflib.Graph, target, path):
-    shape = next(shapes.subjects(SH.targetClass, rdflib.URIRef(target)))
-    return next(p for p in shapes.objects(shape, SH.property) if shapes.value(p, SH.path) == rdflib.URIRef(path))
+def prop(shapes: Graph, target, path):
+    shape = shapes.subjects(SH.targetClass, holos.IRI(target))[0]
+    return next(p for p in shapes.objects(shape, SH.property) if shapes.value(p, SH.path) == holos.IRI(path))
 
 
 def test_mandatory_parameters_become_min_count():
     shapes = generate_shapes(people_lib(), ["ex:Employee"])
     person = "https://schema.org/Person"
-    assert shapes.value(prop(shapes, person, "https://schema.org/name"), SH.minCount) == rdflib.Literal(1)
+    assert shapes.value(prop(shapes, person, "https://schema.org/name"), SH.minCount) == lit(1)
     assert shapes.value(prop(shapes, person, "https://schema.org/email"), SH.minCount) is None
-    assert shapes.value(prop(shapes, person, EX + "record"), SH.minCount) == rdflib.Literal(1)
+    assert shapes.value(prop(shapes, person, EX + "record"), SH.minCount) == lit(1)
     assert shapes.value(prop(shapes, person, EX + "skill"), SH.minCount) is None  # list may be empty
 
 
@@ -162,7 +164,7 @@ ex:Player [ ottr:IRI ?p, xsd:integer ?level, ? List<xsd:integer> ?scores ] :: {
 } ."""
 
 
-def player(level, scores) -> rdflib.Graph:
+def player(level, scores) -> Graph:
     lib = Library([parse_stottr(SCORES)])
     return expand(lib, [Instance(EX + "Player", [IRI(EX + "p1"), level, ListTerm(tuple(scores))])])
 
@@ -186,7 +188,7 @@ def test_list_members_are_checked():
 def test_max_counts_are_opt_in():
     lib = people_lib()
     g = expand(lib, employees())
-    g.add((rdflib.URIRef(EX + "alice"), rdflib.URIRef("https://schema.org/name"), rdflib.Literal("Alicia")))
+    g.add((holos.IRI(EX + "alice"), holos.IRI("https://schema.org/name"), lit("Alicia")))
     assert_conforms(generate_shapes(lib, ["ex:Employee"]), g)
     strict = validate(generate_shapes(lib, ["ex:Employee"], max_counts=True), g)
     assert (f"<{EX}alice>", "<https://schema.org/name>", "MaxCountConstraintComponent") in problems(strict)
@@ -195,5 +197,5 @@ def test_max_counts_are_opt_in():
 def test_cli(tmp_path):
     out = tmp_path / "shapes.ttl"
     assert main(["shapes", str(EXAMPLE / "people.stottr"), "-T", "ex:Employee", "-o", str(out)]) == 0
-    g = rdflib.Graph().parse(out)
-    assert (None, SH.targetClass, rdflib.URIRef("https://schema.org/Person")) in g
+    g = Graph().parse(out)
+    assert (None, SH.targetClass, holos.IRI("https://schema.org/Person")) in g

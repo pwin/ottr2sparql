@@ -11,13 +11,13 @@ requires-python = ">=3.10"
 license = "MIT OR Apache-2.0"
 license-files = ["LICENSE-MIT", "LICENSE-APACHE"]
 authors = [{ name = "Peter Winstanley" }]
-dependencies = ["rdflib>=7"]
+dependencies = ["semops-system>=0.38.0,<0.39"]
 
 [project.urls]
 Repository = "https://github.com/pwin/ottr2sparql"
 
 [project.optional-dependencies]
-test = ["pytest>=8", "shacl>=0.3"]
+test = ["pytest>=8"]
 
 [project.scripts]
 ottr-tarql = "ottr_tarql.cli:main"

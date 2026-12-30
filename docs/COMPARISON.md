@@ -19,7 +19,7 @@ OXI_GEN=path/to/oxi_gen pytest tests/test_retail.py                 # run the co
 UPDATE_RETAIL=1 OXI_GEN=path/to/oxi_gen pytest tests/test_retail.py # regenerate converted/ and expected/
 ```
 
-Without `OXI_GEN`, the oxi-gen tests are skipped and the rdflib emulator stands in for it.
+Without `OXI_GEN`, the oxi-gen tests are skipped and tarka, SemOps System's TARQL engine, stands in for it.
 Without Java and `tools/lutra.jar`, the built-in expander stands in for Lutra.
 
 ## The files
@@ -93,7 +93,7 @@ Every route produces the reference graph (105, 108 and 111 triples), **term for 
 
 | Route | Runs on |
 |---|---|
-| native TARQL | oxi-gen (the reference), rdflib emulator |
+| native TARQL | oxi-gen (the reference), tarka |
 | native OTTR → instances | Lutra, built-in expander |
 | TARQL from OTTR (`compose`) | oxi-gen, emulator |
 | OTTR from TARQL (`decompose`) → instances | Lutra, built-in expander |
@@ -101,7 +101,7 @@ Every route produces the reference graph (105, 108 and 111 triples), **term for 
 | OTTR → TARQL → OTTR → instances | Lutra |
 
 "Term for term" includes lexical forms. The reference file holds oxi-gen's output as written,
-and the tests read it without rdflib's literal normalisation.
+and the tests read it with HOLOS, which keeps every lexical form.
 
 That needed one fix. oxi-gen writes each typed value an expression produces in canonical
 form, from casts and from `STRDT` alike: `"129.90"` becomes `"129.9"^^xsd:decimal`, `"1"`
@@ -227,3 +227,6 @@ text goes through as a string.
 | CLI | On Windows, Turtle output (`run`, `expand`) was written with `\r\n` line ends. That changes the value of every long string (`"""…"""`) with a line break: `"…anvil.\nShips…"` came back as `"…anvil.\r\nShips…"`. | Fixed (#6): output is written with `\n`. |
 | CLI | rdflib's Turtle writer writes `"8990"^^xsd:decimal` as `8990.0`, which is the term `"8990.0"^^xsd:decimal`. | Fixed (#6): numbers use Turtle's short form only when it reads back as the same term. |
 | oxi-gen | `xsd:date(…)` panics (`UnsupportedCustomFunction`) instead of reporting an error. | Upstream |
+| `run`, `instances` | The rdflib emulator approximated oxi-gen with patched casts and a rewrite of `BOUND`. | Replaced (#7): tarka, SemOps System's TARQL engine, runs the queries. It matches oxi-gen's expected output for all three datasets, term for term. |
+| oxi-gen | `BOUND(?column)` is false for a cell with a value, because oxi-gen substitutes the value into the query text. SPARQL binds it, so it is true. | ottr-tarql follows the recommendation (#7). |
+| oxi-gen | `STRDT` writes canonical forms (`"5000.00"` as `"5000"`) and retypes derived types (`xsd:int` as `xsd:integer`). SPARQL keeps the lexical form and datatype as given. | ottr-tarql follows the recommendation: tarka keeps both from SemOps System 0.38.0 (pwin/SemopsSystem#171). The OTTR routes in the retail tests, whose typed parameters become `STRDT`, keep each cell as written, and are compared with oxi-gen's output by value. |

@@ -3,13 +3,14 @@ from pathlib import Path
 
 import pytest
 
-from conftest import CASES, EXAMPLE, FIX, assert_same, lutra_lint, needs_lutra
+from conftest import CASES, EXAMPLE, FIX, LITERAL_CELLS, STRDT_TYPES, assert_same, literal_cells_csv, literal_query, lutra_lint, needs_lutra
 from ottr_tarql import Library, Unsupported, compose, decompose, parse_query, parse_stottr, serialize_query
 from ottr_tarql.cli import load_library
 from ottr_tarql.ottr import render_document
 from ottr_tarql.runner import expand, generate_instances, read_csv, run_query
 from ottr_tarql.sparql import Bind, Raw
 from ottr_tarql.terms import IRI, NONE, OTTR_TRIPLE as TRIPLE, TQ, XSD, BNode, ListTerm, Literal, Var
+from rdfterms import Namespace, lit
 
 TPL = "http://example.org/ottr/template/"
 QNS = "http://example.org/ottr/query/"
@@ -219,3 +220,51 @@ def test_generated_library_lints_clean(tmp_path):
     decompose(queries).write(tmp_path)
     report = lutra_lint(tmp_path)
     assert "WARNING" not in report and "ERROR" not in report, report
+
+
+# ---------------------------------------------------------------------------- the recommendations
+# Where oxi-gen departs from a W3C recommendation, `run` follows the recommendation
+# (test_oxigen.py records the departures).
+
+
+def test_bound_is_true_for_a_column_with_a_value():
+    """SPARQL binds a cell's value to its column's variable, so BOUND(?column) is true
+    (SPARQL 1.1 §17.4.1.1). oxi-gen substitutes the value into the query text instead, and
+    says false."""
+    text = (FIX / "extra" / "bound.rq").read_text(encoding="utf8")
+    rows = read_csv((FIX / "extra" / "bound.csv").read_text(encoding="utf8"))
+    g = run_query(parse_query(text), rows)
+    ex = Namespace("http://example.com/ns#")
+    assert g.value(ex.s, ex.boundFlag) == lit("yes")
+    assert g.value(ex.s, ex.viaIf) == lit("Alice")
+    assert g.value(ex.s, ex.viaCoalesce) == lit("Alice")
+
+
+def test_strdt_keeps_the_lexical_form_as_given(tmp_path):
+    """STRDT makes a literal "with lexical form and type as specified by the arguments"
+    (SPARQL 1.1 §17.4.3.10): the cell as written, whatever the datatype. oxi-gen keeps it for
+    dates, times and durations only, and writes numbers and booleans canonically."""
+    csv = literal_cells_csv(tmp_path)
+    g = run_query(parse_query(literal_query(STRDT_TYPES, [])), read_csv(csv.read_text(encoding="utf8")))
+    ex = Namespace("http://example.com/ns#")
+    wrong = []
+    for i, cell in enumerate(LITERAL_CELLS):
+        for t in STRDT_TYPES:
+            want = lit(cell) if t == "string" else lit(cell, datatype=XSD + t)
+            got = g.value(ex[str(i)], ex[f"s_{t}"])
+            if got != want:
+                wrong.append(f"STRDT({cell!r}, xsd:{t}) = {got.n3() if got is not None else 'unbound'}")
+    assert not wrong, "\n".join(wrong)
+
+
+def test_strdt_keeps_a_derived_datatype():
+    """STRDT keeps the datatype it is given (SPARQL 1.1 §17.4.3.10), a derived one too.
+    oxi-gen retypes xsd:int as xsd:integer and xsd:dateTimeStamp as xsd:dateTime."""
+    text = (
+        "PREFIX ex: <http://example.com/ns#>\nPREFIX xsd: <http://www.w3.org/2001/XMLSchema#>\n"
+        "CONSTRUCT { ex:r ex:int ?a ; ex:stamp ?b } WHERE { BIND(STRDT(?n, xsd:int) AS ?a) BIND(STRDT(?t, xsd:dateTimeStamp) AS ?b) }\n"
+    )
+    g = run_query(parse_query(text), [{"n": "5", "t": "2019-03-01T09:30:00Z"}])
+    ex = Namespace("http://example.com/ns#")
+    assert g.value(ex.r, ex.int) == lit("5", datatype=XSD + "int")
+    assert g.value(ex.r, ex.stamp) == lit("2019-03-01T09:30:00Z", datatype=XSD + "dateTimeStamp")

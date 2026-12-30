@@ -12,8 +12,7 @@ RDF 1.1 and SPARQL 1.1.
 ## Install
 
 ```sh
-pip install -e .      # in a clone of this repository
-pip install shacl     # optional: for checking output against shapes
+pip install -e .      # in a clone of this repository; brings semops-system, whose SHACL engine checks output against shapes
 ```
 
 Every command explains itself: `ottr-tarql <command> --help`.
@@ -133,8 +132,8 @@ decompose([parse_query(open("people.rq").read(), name="people")]).write("templat
 lib = Library([parse_stottr(open("people.stottr").read())])
 print(serialize_query(compose(lib, "ex:Person").query))
 
-# template -> SHACL shapes (an rdflib Graph)
-generate_shapes(lib, ["ex:Person"]).serialize("shapes.ttl", format="turtle")
+# template -> SHACL shapes (a Graph, held in HOLOS)
+open("shapes.ttl", "w", encoding="utf-8").write(generate_shapes(lib, ["ex:Person"]).serialize("turtle"))
 ```
 
 ## Limits
