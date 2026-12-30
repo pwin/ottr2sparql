@@ -240,10 +240,6 @@ def test_bound_is_true_for_a_column_with_a_value():
     assert g.value(ex.s, ex.viaCoalesce) == lit("Alice")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="pwin/SemopsSystem#171: tarka, like HOLOS, writes STRDT's result in the datatype's canonical form",
-)
 def test_strdt_keeps_the_lexical_form_as_given(tmp_path):
     """STRDT makes a literal "with lexical form and type as specified by the arguments"
     (SPARQL 1.1 §17.4.3.10): the cell as written, whatever the datatype. oxi-gen keeps it for
@@ -261,10 +257,6 @@ def test_strdt_keeps_the_lexical_form_as_given(tmp_path):
     assert not wrong, "\n".join(wrong)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="pwin/SemopsSystem#171: tarka, like HOLOS, gives STRDT's result the primitive datatype",
-)
 def test_strdt_keeps_a_derived_datatype():
     """STRDT keeps the datatype it is given (SPARQL 1.1 §17.4.3.10), a derived one too.
     oxi-gen retypes xsd:int as xsd:integer and xsd:dateTimeStamp as xsd:dateTime."""

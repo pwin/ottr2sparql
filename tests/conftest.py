@@ -6,6 +6,9 @@ from pathlib import Path
 
 import pytest
 
+from semops_system import holos
+
+from ottr_tarql.literals import canonical_lexical
 from ottr_tarql.ottr import render_document
 from ottr_tarql.rdf import Graph
 
@@ -78,6 +81,25 @@ def assert_same(expected: Graph, actual: Graph):
     if e != a:
         only_e, only_a = sorted(set(e) - set(a)), sorted(set(a) - set(e))
         pytest.fail("graphs differ\nonly expected:\n" + "\n".join(only_e) + "\nonly actual:\n" + "\n".join(only_a))
+
+
+def by_value(g: Graph) -> Graph:
+    """``g`` with every typed literal written in its datatype's canonical form, so that two
+    graphs compare by value: ``"5000.00"^^xsd:decimal`` and ``"5000"^^xsd:decimal`` are one
+    value, as ``"0"`` and ``"false"`` are one ``xsd:boolean``."""
+    out = Graph()
+    for s, p, o in g:
+        if isinstance(o, holos.Literal) and not o.language:
+            canonical = canonical_lexical(o.datatype.value, o.value)
+            if canonical is not None and canonical != o.value:
+                o = holos.Literal(canonical, datatype=o.datatype.value)
+        out.add((s, p, o))
+    return out
+
+
+def assert_same_value(expected: Graph, actual: Graph):
+    """As :func:`assert_same`, with literals compared by value rather than as written."""
+    assert_same(by_value(expected), by_value(actual))
 
 
 # Cells that are, or are almost, numbers, booleans and date-times. Left out: values that

@@ -237,11 +237,13 @@ Where oxi-gen and the W3C recommendations differ, ottr-tarql follows the recomme
 * **`STRDT` keeps the lexical form and the datatype it is given** (SPARQL 1.1 §17.4.3.10):
   `STRDT("5000.00", xsd:decimal)` is `"5000.00"^^xsd:decimal`, and `STRDT("5", xsd:int)` is
   `"5"^^xsd:int`. oxi-gen keeps the form for dates, times and durations only, and retypes the
-  derived types. tarka does not keep either yet (pwin/SemopsSystem#171), so
-  `tests/test_units.py` marks those two checks as expected failures until it does.
+  derived types. tarka keeps both from SemOps System 0.38.0 (pwin/SemopsSystem#171), and
+  `tests/test_units.py` checks them.
 
 `instances` takes the WHERE clause's solutions from tarka too, so Lutra's expansion of the
-instances gives the same terms as `run`, lexical forms included.
+instances gives the same terms as `run`, lexical forms included. A typed OTTR parameter is
+`STRDT` in the composed query, so it carries the cell as the CSV writes it (`"250000.00"`), where
+oxi-gen writes `"250000"`: the same value, which is how the retail tests compare them.
 
 ## 5. SHACL shapes from templates (`shapes`)
 

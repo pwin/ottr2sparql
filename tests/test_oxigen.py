@@ -105,7 +105,7 @@ def test_tarka_datetime_cast_matches_oxigen(tmp_path):
 def test_casts_match_oxigen(tmp_path):
     """The casts give the same terms, lexical forms included, as oxi-gen: a cast makes a value,
     written in its canonical form. STRDT is checked against the recommendation instead, in
-    test_units.py, since oxi-gen departs from it (and so, for now, does tarka:
+    test_units.py, since oxi-gen departs from it (tarka follows it from SemOps System 0.38.0:
     pwin/SemopsSystem#171)."""
     csv = literal_cells_csv(tmp_path)
     text = literal_query([], CAST_TYPES)

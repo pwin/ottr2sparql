@@ -45,17 +45,10 @@ class Graph:
         self.store.add(s, p, o)
 
     def remove(self, triple: tuple[Term | None, Term | None, Term | None]) -> None:
-        """Remove the triples matching a pattern, ``None`` matching anything."""
-        if not any(isinstance(t, holos.BlankNode) for t in triple):
-            pattern = " ".join(t.n3() if t is not None else f"?v{i}" for i, t in enumerate(triple))
-            self.store.update(f"DELETE WHERE {{ {pattern} }}")
-            return
-        # SPARQL cannot name one blank node, so the graph is rebuilt without the matches.
-        gone = set(self.store.triples(*triple))
-        kept = [t for t in self.store.triples() if t not in gone]
-        self.store = holos.Store()
-        for t in kept:
-            self.add(t)
+        """Remove the triples matching a pattern, ``None`` matching anything. Blank nodes
+        included: ``Store.remove`` takes the terms ``triples`` returned."""
+        for s, p, o in self.store.triples(*triple):
+            self.store.remove(s, p, o)
 
     def list(self, items: list[Term]) -> Term:
         """An RDF list of ``items``, as its head (``rdf:nil`` when empty)."""
@@ -109,10 +102,7 @@ class Graph:
         once is written in place as ``[ ... ]``, and a list as ``( ... )``."""
         if format in ("nt", "ntriples"):
             return self.store.serialize(format="ntriples")
-        try:  # TEMPORARY until semops-system 0.38.0: drop the fallback and pin it
-            return self.store.serialize(format="turtle", prefixes=self.prefixes, pretty=True)
-        except TypeError:
-            return self.store.serialize(format="turtle", prefixes=self.prefixes)
+        return self.store.serialize(format="turtle", prefixes=self.prefixes, pretty=True)
 
     def canonical(self) -> str:
         """RDFC-1.0 canonical N-Quads: the same text for the same graph, whatever its blank
